@@ -131,3 +131,15 @@ dialog::backdrop { background: rgba(15,23,42,.45); }
 .dep-chip { margin: -4px 0 12px; padding: 8px 12px; border-radius: 12px; background: #EEF4FB; color: #173A6B;
   font-size: .8rem; line-height: 1.3; text-align: left; }
 .dep-chip b { display: block; font-size: .7rem; text-transform: uppercase; letter-spacing: .04em; color: #64748B; }
+
+/* Buscador de entidades (diálogo de ámbito) */
+.resultados { margin: -4px 0 12px; max-height: 42vh; overflow-y: auto; border: 1px solid var(--borde);
+  border-radius: 12px; background: #fff; }
+.resultados button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--borde);
+  background: none; padding: 10px 12px; font: inherit; font-size: .85rem; color: #1F2937; }
+.resultados button:last-child { border-bottom: 0; }
+.resultados button:active { background: var(--fondo); }
+.resultados small { display: block; color: var(--gris); font-size: .72rem; margin-top: 2px; }
+.resultados .tipo { display: inline-block; font-size: .62rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em;
+  color: var(--azul-m); background: #E8F0FA; border-radius: 6px; padding: 1px 6px; margin-right: 6px; vertical-align: 1px; }
+.resultados .vacio-b { padding: 10px 12px; font-size: .8rem; color: var(--gris); }

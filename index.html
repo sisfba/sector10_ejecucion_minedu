@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Ejecución">
-  <title>Ejecución Sector 10</title>
+  <title>Ejecución Educación</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
@@ -22,7 +22,7 @@
     <div class="login-caja">
       <div class="logo">S/</div>
       <h1>Seguimiento de la Ejecución Presupuestal</h1>
-      <p class="sub">Sector Educación · versión celular</p>
+      <p class="sub">Sector Educación y gobiernos regionales · versión celular</p>
       <form id="form-login" autocomplete="on">
         <label>Correo<input id="l-correo" type="email" autocomplete="username" required></label>
         <label>Contraseña<input id="l-clave" type="password" autocomplete="current-password" required></label>
@@ -76,6 +76,9 @@
     <form method="dialog" class="dlg">
       <h3>Ámbito de análisis</h3>
       <label>Año<select id="f-anio"></select></label>
+      <label>Buscar entidad<input id="f-buscar" type="search" placeholder="Nombre o código: Puno, UGEL, 458…"
+        autocomplete="off" enterkeyhint="search"></label>
+      <div id="f-resultados" class="resultados" hidden></div>
       <label>Pliego<select id="f-pliego"></select></label>
       <label>Unidad ejecutora<select id="f-ue"></select></label>
       <div id="f-org" hidden>

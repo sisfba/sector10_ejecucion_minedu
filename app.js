@@ -10,12 +10,14 @@ const M = 1e6;
 const MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Set", "Oct", "Nov", "Dic"];
 const COLORES_ANIO = ["#F59E0B", "#2563EB", "#DC2626"]; // antepenúltimo ámbar, penúltimo azul, actual rojo
 const NIVELES = ["Genérica", "Subgenérica", "Subgenérica detalle", "Específica", "Específica detalle"];
-const GRUPOS = { "": "Todo el sector", U: "Universidades", M: "MINEDU y organismos públicos" };
+const GRUPOS = { "": "Todo el Sector Educación", U: "Universidades", M: "MINEDU y organismos públicos",
+  R: "Gobiernos regionales (educación)" };
 const PLIEGO_CC = "010"; // pliego cuyas metas tienen oficina y centro de costo
+const esPliegoGR = (p) => String(p || "").startsWith("4"); // pliegos 4xx = gobiernos regionales
 
 const estado = {
   anio: null, grupo: "", pliego: null, ue: null, oficina: null, cc: null,
-  anios: [], cortes: {}, pliegos: [], ues: [], ccs: [],
+  anios: [], cortes: {}, cortesGR: {}, pliegos: [], ues: [], ccs: [],
   vista: "resumen", ruta: [], entVista: "pliegos", cache: new Map(),
 };
 let graficos = [];
@@ -138,7 +140,13 @@ async function cargarCortes() {
   estado.anios = data.map((r) => r.anio);
   estado.cortes = Object.fromEntries(data.map((r) => [r.anio, r]));
   if (!estado.anios.includes(estado.anio)) estado.anio = estado.anios[0] || null;
+  const gr = await sb.from("mv_corte_ambito").select("anio, fecha_corte").eq("ambito", "GR");
+  estado.cortesGR = gr.error ? {} : Object.fromEntries((gr.data || []).map((r) => [r.anio, r]));
 }
+
+// el ámbito elegido es de gobiernos regionales (su fecha de corte es la de la descarga GR)
+const ambitoGR = () => estado.grupo === "R" || esPliegoGR(estado.pliego);
+const corteDe = (anio) => (ambitoGR() ? estado.cortesGR : estado.cortes)[anio];
 
 async function cargarCatalogos() {
   const [p, u, c] = await Promise.all([
@@ -161,7 +169,7 @@ function guardarAmbito() {
 
 function pintarCabecera() {
   $("#btn-ambito").textContent = `${nombreAmbito()} · ${estado.anio ?? ""}`;
-  const c = estado.cortes[estado.anio];
+  const c = corteDe(estado.anio);
   const org = estado.ccs.find((x) => (estado.cc != null ? x.cc === estado.cc : x.oficina === estado.oficina));
   const dep = org && (estado.oficina || estado.cc != null) ? `Dependencia: ${org.dependencia} · ` : "";
   $("#corte").textContent = c ? `${dep}Fuente: SIAF-SP al ${fecha(c.fecha_corte)} · millones de S/` : "Sin datos cargados todavía.";
@@ -179,8 +187,11 @@ $("#btn-actualizar").addEventListener("click", async () => {
 function opcionesPliego() {
   const s = $("#f-pliego");
   const grupos = Object.entries(GRUPOS).map(([k, v]) => `<option value="g:${k}">${v}</option>`).join("");
-  const pl = estado.pliegos.map((p) => `<option value="p:${p.pliego}">${esc(p.pliego)} ${esc(p.nombre)}</option>`).join("");
-  s.innerHTML = `<optgroup label="Agrupaciones">${grupos}</optgroup><optgroup label="Pliegos">${pl}</optgroup>`;
+  const op = (lista) => lista.map((p) => `<option value="p:${p.pliego}">${esc(p.pliego)} ${esc(p.nombre)}</option>`).join("");
+  const sector = estado.pliegos.filter((p) => !esPliegoGR(p.pliego));
+  const regiones = estado.pliegos.filter((p) => esPliegoGR(p.pliego));
+  s.innerHTML = `<optgroup label="Agrupaciones">${grupos}</optgroup><optgroup label="Pliegos del Sector Educación">${op(sector)}</optgroup>` +
+    (regiones.length ? `<optgroup label="Gobiernos regionales">${op(regiones)}</optgroup>` : "");
   s.value = estado.pliego ? "p:" + estado.pliego : "g:" + estado.grupo;
 }
 function opcionesUe() {
@@ -224,9 +235,63 @@ function opcionesOrg(oficina = estado.oficina, cc = estado.cc) {
   if (elegido) $("#f-dep").innerHTML = `<b>Dependencia</b>${esc(elegido.dependencia)}`;
 }
 
+// ------------------------------------------------------------------ buscador de entidades (pliegos y UEs)
+const normal = (t) => String(t ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+let resultados = [];
+
+function buscarEntidades(texto) {
+  const palabras = normal(texto).split(/\s+/).filter(Boolean);
+  if (!palabras.length || normal(texto).trim().length < 2) return [];
+  const coincide = (t) => { const n = normal(t); return palabras.every((p) => n.includes(p)); };
+  const nombrePliego = Object.fromEntries(estado.pliegos.map((p) => [p.pliego, p.nombre]));
+  const pl = estado.pliegos.filter((p) => coincide(`${p.pliego} ${p.nombre}`))
+    .map((p) => ({ tipo: "Pliego", pliego: p.pliego, ue: null, nombre: `${p.pliego} ${p.nombre}`,
+      sub: esPliegoGR(p.pliego) ? "Gobierno regional" : "Sector Educación" }));
+  // la UE también se encuentra por el nombre de su pliego ("puno ugel")
+  const ue = estado.ues.filter((u) => coincide(`${u.ejecutora || ""} ${u.sec_ejec} ${u.nombre} ${nombrePliego[u.pliego] || ""}`))
+    .map((u) => ({ tipo: "UE", pliego: u.pliego, ue: u.sec_ejec, nombre: nombreUe(u),
+      sub: `Pliego ${u.pliego} ${nombrePliego[u.pliego] || ""}` }));
+  return [...pl, ...ue];
+}
+
+function pintarResultados() {
+  const caja = $("#f-resultados");
+  const texto = $("#f-buscar").value;
+  resultados = buscarEntidades(texto);
+  if (normal(texto).trim().length < 2) { caja.hidden = true; caja.innerHTML = ""; return; }
+  const max = 40;
+  caja.innerHTML = resultados.length
+    ? resultados.slice(0, max).map((r, i) => `<button type="button" data-i="${i}"><span class="tipo">${r.tipo}</span>${esc(r.nombre)}` +
+        `<small>${esc(r.sub)}</small></button>`).join("") +
+      (resultados.length > max ? `<div class="vacio-b">${resultados.length - max} resultados más: escriba más letras.</div>` : "")
+    : `<div class="vacio-b">No se encontró ninguna entidad con «${esc(texto)}».</div>`;
+  caja.hidden = false;
+}
+
+function elegirResultado(r) {
+  $("#f-pliego").value = "p:" + r.pliego;
+  opcionesUe();
+  if (r.ue) $("#f-ue").value = r.ue;
+  opcionesOrg();
+  $("#f-buscar").value = ""; $("#f-resultados").hidden = true;
+  $("#f-aplicar").focus();
+}
+
+$("#f-buscar").addEventListener("input", pintarResultados);
+$("#f-buscar").addEventListener("keydown", (e) => {   // Enter elige el primer resultado (no cierra el diálogo)
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  if (resultados.length) elegirResultado(resultados[0]);
+});
+$("#f-resultados").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-i]");
+  if (b) elegirResultado(resultados[+b.dataset.i]);
+});
+
 $("#btn-ambito").addEventListener("click", () => {
   $("#f-anio").innerHTML = estado.anios.map((a) => `<option>${a}</option>`).join("");
   $("#f-anio").value = estado.anio;
+  $("#f-buscar").value = ""; $("#f-resultados").hidden = true;
   opcionesPliego(); opcionesUe(); opcionesOrg();
   $("#dlg-ambito").showModal();
 });
@@ -235,6 +300,7 @@ $("#f-ue").addEventListener("change", () => opcionesOrg($("#f-oficina").value ||
 $("#f-oficina").addEventListener("change", () => opcionesOrg($("#f-oficina").value || null, null));
 $("#f-anio").addEventListener("change", async () => {
   estado.anio = +$("#f-anio").value; await cargarCatalogos(); opcionesPliego(); opcionesUe(); opcionesOrg();
+  if (!$("#f-resultados").hidden) pintarResultados();
 });
 $("#dlg-ambito").addEventListener("close", async () => {
   if ($("#dlg-ambito").returnValue !== "ok") return;
@@ -325,7 +391,7 @@ function curva(canvas, series) {
 }
 
 function seriesAcumuladas(datos) {
-  const corteActual = estado.cortes[estado.anio]?.fecha_corte;
+  const corteActual = corteDe(estado.anio)?.fecha_corte;
   const mesCorte = corteActual ? +corteActual.slice(5, 7) : 12;
   return datos.map((r) => {
     let acum = 0;

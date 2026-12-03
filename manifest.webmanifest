@@ -1,7 +1,7 @@
 {
   "name": "Ejecución Presupuestal · Sector Educación",
   "short_name": "Ejecución",
-  "description": "Seguimiento de la ejecución presupuestal del Sector 10 (Educación)",
+  "description": "Seguimiento de la ejecución presupuestal del Sector 10 (Educación) y de los gobiernos regionales en educación",
   "lang": "es",
   "start_url": "./",
   "scope": "./",
