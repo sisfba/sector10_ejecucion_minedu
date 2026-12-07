@@ -130,6 +130,7 @@ async function entrar(sesion) {
     await cargarCatalogos();
     pintarCabecera();
     await mostrar(estado.vista);
+    marcarNuevos();
   } catch (e) { $("#vista").innerHTML = `<p class="vacio">No se pudieron leer los datos.<br>${esc(e.message)}</p>`; }
   cargando(false);
 }
@@ -326,9 +327,9 @@ async function mostrar(vista) {
   estado.vista = vista; guardarAmbito();
   document.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("activo", b.dataset.vista === vista));
   limpiarGraficos();
-  if (!estado.anio) { $("#vista").innerHTML = `<p class="vacio">Todavía no hay datos en la nube.</p>`; return; }
+  if (!estado.anio && vista !== "reportes") { $("#vista").innerHTML = `<p class="vacio">Todavía no hay datos en la nube.</p>`; return; }
   try {
-    await { resumen: vResumen, consulta: vConsulta, entidades: vEntidades, historico: vHistorico }[vista]();
+    await { resumen: vResumen, consulta: vConsulta, entidades: vEntidades, historico: vHistorico, reportes: vReportes }[vista]();
   } catch (e) {
     $("#vista").innerHTML = `<p class="vacio">No se pudo leer la información.<br><small>${esc(e.message)}</small></p>`;
   }
@@ -515,6 +516,79 @@ async function vHistorico() {
         tooltip: { callbacks: { label: (c) => `${c.dataset.label}: S/ ${c.parsed.y.toLocaleString("en-US", { maximumFractionDigits: 2 })} M` } } },
       scales: { y: { ticks: { callback: (v) => v.toLocaleString("en-US") } } } },
   }));
+}
+
+// ------------------------------------------------------------------ reportes descargables
+// El Sistema de Seguimiento sube la última versión de cada reporte (PDF y PowerPoint) a la tabla mv_reporte;
+// cada envío reemplaza al anterior. Aquí se lista sin el contenido y se baja solo el archivo que se pide.
+const VISTO = "rep-visto";
+const tam = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.round(b / 1024) + " KB");
+const fechaHora = (iso) => new Date(iso).toLocaleString("es-PE", { day: "2-digit", month: "2-digit", year: "numeric",
+  hour: "2-digit", minute: "2-digit" });
+
+async function listaReportes() {
+  const { data, error } = await sb.from("mv_reporte")
+    .select("clave, formato, titulo, descripcion, nombre, fecha_corte, tamano, actualizado").order("clave");
+  if (error) throw error;
+  return data || [];
+}
+
+// punto rojo en la pestaña si hay un reporte más nuevo que el último que se abrió
+async function marcarNuevos() {
+  try {
+    const lista = await listaReportes();
+    const ultimo = lista.reduce((a, r) => (r.actualizado > a ? r.actualizado : a), "");
+    $("#nuevo-rep").hidden = !ultimo || ultimo <= (localStorage.getItem(VISTO) || "");
+  } catch (_) {}
+}
+
+async function descargarReporte(clave, formato, abrir) {
+  cargando(true);
+  try {
+    const { data, error } = await sb.from("mv_reporte").select("nombre, contenido")
+      .eq("clave", clave).eq("formato", formato).single();
+    if (error) throw error;
+    const bin = atob(data.contenido), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const tipo = formato === "pdf" ? "application/pdf"
+      : "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+    const archivo = new File([bytes], data.nombre, { type: tipo });
+    if (!abrir && navigator.canShare && navigator.canShare({ files: [archivo] }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) {
+      try { await navigator.share({ files: [archivo], title: data.nombre }); return; } catch (e) { if (e.name === "AbortError") return; }
+    }
+    const url = URL.createObjectURL(archivo);
+    if (abrir) { window.open(url, "_blank"); }
+    else { const a = document.createElement("a"); a.href = url; a.download = data.nombre; document.body.appendChild(a); a.click(); a.remove(); }
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (e) {
+    alert("No se pudo descargar el reporte: " + (e.message || e));
+  } finally { cargando(false); }
+}
+
+async function vReportes() {
+  const lista = await listaReportes();
+  if (!lista.length) { $("#vista").innerHTML = `<p class="vacio">Todavía no hay reportes publicados.</p>`; return; }
+  const visto = localStorage.getItem(VISTO) || "";
+  const grupos = {};
+  lista.forEach((r) => (grupos[r.clave] = grupos[r.clave] || []).push(r));
+  $("#vista").innerHTML = `<h2>Reportes para descargar</h2>` + Object.values(grupos).map((rs) => {
+    const r0 = rs[0], ultimo = rs.reduce((a, r) => (r.actualizado > a ? r.actualizado : a), "");
+    const botones = rs.sort((a, b) => a.formato.localeCompare(b.formato)).map((r) => `
+      <div class="rep-arch">
+        <div><b>${r.formato === "pdf" ? "PDF" : "PowerPoint"}</b><small>${tam(r.tamano)}</small></div>
+        ${r.formato === "pdf" ? `<button class="btn-sec" data-c="${esc(r.clave)}" data-f="pdf" data-abrir="1" type="button">Ver</button>` : ""}
+        <button class="btn-prim" data-c="${esc(r.clave)}" data-f="${esc(r.formato)}" type="button">⇩ Descargar</button>
+      </div>`).join("");
+    return `<div class="rep">
+      <div class="rep-t">${esc(r0.titulo)}${ultimo > visto ? ' <span class="nuevo">Nuevo</span>' : ""}</div>
+      <div class="rep-d">${esc(r0.descripcion || "")}</div>
+      <div class="rep-f">Datos al <b>${fecha(r0.fecha_corte)}</b> · actualizado el ${fechaHora(ultimo)}</div>
+      ${botones}</div>`;
+  }).join("") + `<p class="nota">Siempre se muestra la última versión: el sistema la reemplaza cada vez que se actualizan los datos.</p>`;
+  const ultimo = lista.reduce((a, r) => (r.actualizado > a ? r.actualizado : a), "");
+  localStorage.setItem(VISTO, ultimo); $("#nuevo-rep").hidden = true;
+  $("#vista").querySelectorAll(".rep-arch button").forEach((b) =>
+    b.addEventListener("click", () => descargarReporte(b.dataset.c, b.dataset.f, !!b.dataset.abrir)));
 }
 
 // ------------------------------------------------------------------ arranque
